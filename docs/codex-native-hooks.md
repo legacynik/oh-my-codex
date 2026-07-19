@@ -191,9 +191,9 @@ instead of using an unrelated docs edit as a blanket suppression.
 
 The approved OMX-native wiki backport keeps lifecycle ownership intentionally narrow:
 
-- **Storage** lives under repository `omx_wiki/`, not ignored `.omx/wiki/` runtime state and not `.omc/wiki/`.
-- **SessionStart** may surface bounded wiki context from `omx_wiki/` when the wiki already exists, but it should stay read-mostly and must not block the native hook path on expensive writes or index rebuilds.
-- **SessionEnd** remains a runtime/notify-path responsibility for best-effort, non-blocking session capture into `omx_wiki/`.
+- **Storage** defaults to repository `omx_wiki/`, not ignored `.omx/wiki/` runtime state and not `.omc/wiki/`; a contained project-relative `wiki.root` may select an existing canonical vault.
+- **SessionStart** may surface bounded wiki context from the configured root when pages exist, but it should stay read-mostly and must not block the native hook path on expensive writes or index rebuilds.
+- **SessionEnd** remains a runtime/notify-path responsibility for best-effort, non-blocking session capture; `wiki.writeMode: "read-only"` disables capture and all other Wiki writes.
 - **PreCompact** and **PostCompact** are native and no-stdout by default: they record the lifecycle seams without emitting advisory `additionalContext` that Codex rejects for compact hook events.
 - **Routing should stay explicit**: prefer `$wiki` or task verbs like `wiki query` / `wiki add`, and avoid implicit bare `wiki` noun activation.
 

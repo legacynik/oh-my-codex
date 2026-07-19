@@ -421,7 +421,9 @@ omx sparkshell --tmux-pane %12 --tail-lines 400
 ### Wiki
 
 - `omx wiki` is the CLI-first JSON surface for wiki operations; `omx_wiki` MCP is explicit compatibility only
-- wiki data lives as repository project knowledge under `omx_wiki/`
+- wiki data lives as repository project knowledge under `omx_wiki/` by default;
+  existing vaults can use a project-relative `wiki.root` with recursive,
+  read-only access
 - the wiki is markdown-first and search-first, not vector-first
 
 Examples:

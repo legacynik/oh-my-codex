@@ -1,6 +1,6 @@
 ---
 name: wiki
-description: Persistent markdown project wiki stored under repository omx_wiki with keyword search and lifecycle capture
+description: Persistent markdown project wiki with configurable project-relative storage, keyword search, and lifecycle controls
 triggers: ["wiki add", "wiki lint", "wiki query", "wiki read", "wiki delete"]
 ---
 
@@ -42,9 +42,11 @@ omx wiki wiki_refresh --json
 `architecture`, `decision`, `pattern`, `debugging`, `environment`, `session-log`, `reference`, `convention`
 
 ## Storage
-- Pages: `omx_wiki/*.md`
-- Index: `omx_wiki/index.md`
-- Log: `omx_wiki/log.md`
+- Default pages: `omx_wiki/*.md`
+- Default index: `omx_wiki/index.md`
+- Default log: `omx_wiki/log.md`
+- Existing canonical vaults may set `wiki.root`, `wiki.recursive`, and
+  `wiki.writeMode: "read-only"` in `.omx-config.json`
 
 ## Cross-References
 Use `[[page-name]]` wiki-link syntax to create cross-references between pages.
@@ -54,4 +56,6 @@ At session end, discoveries can be captured as `session-log-*` pages. Configure 
 
 ## Hard Constraints
 - No vector embeddings — query uses keyword + tag matching only
-- Wiki files are repository project knowledge under `omx_wiki/`; legacy `.omx/wiki/` is read-only compatibility input when no canonical wiki exists
+- Wiki files are repository project knowledge under the configured root
+- `omx_wiki/` remains the default; legacy `.omx/wiki/` is read-only compatibility input only when that default is selected and absent
+- In read-only mode, list/read/query/lint remain available and all native Wiki writes are blocked

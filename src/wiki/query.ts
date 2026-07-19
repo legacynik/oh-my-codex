@@ -16,6 +16,7 @@ import {
   readAllPages,
   appendLog,
   isLegacyWikiFallbackActive,
+  isWikiReadOnly,
 } from './storage.js';
 
 /**
@@ -152,7 +153,7 @@ export function queryWiki(
   matches.sort((a, b) => b.score - a.score);
   const limited = matches.slice(0, limit);
 
-  if (logQuery && !legacyFallbackActive) {
+  if (logQuery && !legacyFallbackActive && !isWikiReadOnly(root)) {
     appendLog(root, {
       timestamp: new Date().toISOString(),
       operation: 'query',

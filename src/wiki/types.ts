@@ -99,6 +99,8 @@ export interface WikiLintReport {
   };
 }
 
+export type WikiWriteMode = 'read-write' | 'read-only';
+
 export interface WikiConfig {
   enabled: boolean;
   autoCapture: boolean;
@@ -106,6 +108,9 @@ export interface WikiConfig {
   staleDays: number;
   maxPageSize: number;
   feedProjectMemoryOnStart: boolean;
+  root: string;
+  recursive: boolean;
+  writeMode: WikiWriteMode;
 }
 
 export const DEFAULT_WIKI_CONFIG: WikiConfig = {
@@ -115,4 +120,7 @@ export const DEFAULT_WIKI_CONFIG: WikiConfig = {
   staleDays: 30,
   maxPageSize: 10_240,
   feedProjectMemoryOnStart: false,
+  root: 'omx_wiki',
+  recursive: false,
+  writeMode: 'read-write',
 };

@@ -18,6 +18,11 @@ describe("project wiki config/generator documentation contract", () => {
     const doc = loadSurface("docs/reference/project-wiki.md");
     assert.match(doc, /Wiki state is project-local and should live under/i);
     assert.match(doc, /`omx_wiki\/\*\.md`/);
+    assert.match(doc, /"root": "\.wiki"/);
+    assert.match(doc, /"recursive": true/);
+    assert.match(doc, /"writeMode": "read-only"/);
+    assert.match(doc, /project-relative path contained by the project root/i);
+    assert.match(doc, /Query and lint never append audit logs in read-only mode/i);
     assert.match(doc, /legacy `\.omx\/wiki\/`/i);
     assert.match(doc, /The docs and code should never regress back to `\.omc\/wiki\/`/);
   });

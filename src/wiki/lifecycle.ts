@@ -3,12 +3,17 @@
  */
 
 import { existsSync, readFileSync, statSync } from 'fs';
-import { join } from 'path';
-import { codexHome, resolveProjectMemoryPath } from '../utils/paths.js';
+import { resolveProjectMemoryPath } from '../utils/paths.js';
+import {
+  loadWikiConfig,
+  resolveWikiProjectRoot,
+  wikiRootDisplayPath,
+} from './config.js';
 import {
   appendLogUnsafe,
   getWikiDir,
   isLegacyWikiFallbackActive,
+  isWikiReadOnly,
   listPages,
   readAllPages,
   readIndex,
@@ -17,33 +22,17 @@ import {
   withWikiLock,
   writePageUnsafe,
 } from './storage.js';
-import { DEFAULT_WIKI_CONFIG, type WikiConfig, WIKI_SCHEMA_VERSION } from './types.js';
-
-function loadWikiConfig(root: string): WikiConfig {
-  const candidates = [join(root, '.omx-config.json'), join(codexHome(), '.omx-config.json')];
-
-  for (const path of candidates) {
-    try {
-      if (!existsSync(path)) continue;
-      const parsed = JSON.parse(readFileSync(path, 'utf8')) as { wiki?: Partial<WikiConfig> };
-      if (parsed?.wiki && typeof parsed.wiki === 'object') {
-        return { ...DEFAULT_WIKI_CONFIG, ...parsed.wiki };
-      }
-    } catch {
-      // ignore malformed config and continue to defaults
-    }
-  }
-
-  return DEFAULT_WIKI_CONFIG;
-}
+import { WIKI_SCHEMA_VERSION } from './types.js';
 
 export function onSessionStart(data: { cwd?: string }): { additionalContext?: string } {
   try {
-    const root = data.cwd || process.cwd();
+    const root = resolveWikiProjectRoot(data.cwd || process.cwd());
     const config = loadWikiConfig(root);
     if (!config.enabled) return {};
 
     const legacyFallbackActive = isLegacyWikiFallbackActive(root);
+    const readOnly = isWikiReadOnly(root);
+    const displayPath = wikiRootDisplayPath(root);
     const wikiDir = getWikiDir(root);
     if (!existsSync(wikiDir) && !legacyFallbackActive) return {};
 
@@ -59,25 +48,27 @@ export function onSessionStart(data: { cwd?: string }): { additionalContext?: st
       return { additionalContext: summary };
     }
 
-    if (!legacyFallbackActive && !readIndex(root)) {
+    if (!legacyFallbackActive && !readOnly && !readIndex(root)) {
       withWikiLock(root, () => {
         updateIndexUnsafe(root);
       });
     }
 
-    if (config.feedProjectMemoryOnStart) {
+    if (config.feedProjectMemoryOnStart && !readOnly) {
       feedProjectMemory(root);
     }
 
     const index = readIndex(root);
-    if (!index) return {};
+    if (!index && !readOnly) return {};
 
     const summary = [
-      `[OMX Wiki: ${pages.length} pages at omx_wiki/]`,
+      `[OMX Wiki: ${pages.length} pages at ${displayPath}/]`,
       '',
       'Use wiki_query to search, wiki_list to browse, wiki_read to inspect pages.',
       '',
-      ...index.split('\n').slice(0, config.maxContextLines),
+      ...(index
+        ? index.split('\n').slice(0, config.maxContextLines)
+        : ['Read-only mode: existing pages are available without generating an index.']),
     ].join('\n');
 
     return { additionalContext: summary };
@@ -91,9 +82,9 @@ export function onSessionEnd(data: { cwd?: string; session_id?: string }): { con
   const timeoutMs = 3_000;
 
   try {
-    const root = data.cwd || process.cwd();
+    const root = resolveWikiProjectRoot(data.cwd || process.cwd());
     const config = loadWikiConfig(root);
-    if (!config.enabled || !config.autoCapture) {
+    if (!config.enabled || !config.autoCapture || isWikiReadOnly(root)) {
       return { continue: true };
     }
 
@@ -144,7 +135,7 @@ export function onSessionEnd(data: { cwd?: string; session_id?: string }): { con
 
 export function onPreCompact(data: { cwd?: string }): { additionalContext?: string } {
   try {
-    const root = data.cwd || process.cwd();
+    const root = resolveWikiProjectRoot(data.cwd || process.cwd());
     const config = loadWikiConfig(root);
     if (!config.enabled) return {};
 
@@ -169,14 +160,23 @@ export function onPreCompact(data: { cwd?: string }): { additionalContext?: stri
 
 export function onPostCompact(data: { cwd?: string }): { additionalContext?: string } {
   try {
-    const root = data.cwd || process.cwd();
+    const root = resolveWikiProjectRoot(data.cwd || process.cwd());
     const config = loadWikiConfig(root);
     if (!config.enabled) return {};
+
+    if (isWikiReadOnly(root)) {
+      return {
+        additionalContext: [
+          '[OMX Wiki PostCompact: read-only]',
+          `Durable project knowledge is read-only at ${wikiRootDisplayPath(root)}/; do not attempt native Wiki writes.`,
+        ].join('\n'),
+      };
+    }
 
     return {
       additionalContext: [
         '[OMX Wiki PostCompact Nudge]',
-        'Review the compaction artifacts and write durable findings to repository `omx_wiki/` when they would help future agents.',
+        `Review the compaction artifacts and write durable findings to repository \`${wikiRootDisplayPath(root)}/\` when they would help future agents.`,
         'Use `omx wiki wiki_ingest --input <json> --json` or `omx wiki wiki_add --input <json> --json` for decisions, architecture notes, debugging findings, environment facts, and session-log summaries worth committing.',
       ].join('\n'),
     };

@@ -17,6 +17,7 @@ import {
   readAllPages,
   appendLog,
   isLegacyWikiFallbackActive,
+  isWikiReadOnly,
 } from './storage.js';
 
 /**
@@ -131,7 +132,7 @@ export function lintWiki(
 
   // Log the lint operation. Suppress logging while serving legacy fallback so
   // read-only lint does not create source-visible canonical wiki files.
-  if (options.logLint !== false && !legacyFallbackActive) {
+  if (options.logLint !== false && !legacyFallbackActive && !isWikiReadOnly(root)) {
     appendLog(root, {
       timestamp: new Date().toISOString(),
       operation: 'lint',

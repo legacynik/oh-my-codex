@@ -14,8 +14,14 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'fs';
-import { dirname, join, resolve, sep } from 'path';
-import { omxLegacyWikiDir, omxWikiDir } from '../utils/paths.js';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
+import { omxLegacyWikiDir } from '../utils/paths.js';
+import {
+  assertProjectContainedPath,
+  loadWikiConfig,
+  resolveConfiguredWikiDir,
+  resolveWikiProjectRoot,
+} from './config.js';
 import {
   type WikiLogEntry,
   type WikiPage,
@@ -74,15 +80,21 @@ function withFileLockSync<T>(
 }
 
 export function getWikiDir(root: string): string {
-  return omxWikiDir(root);
+  return resolveConfiguredWikiDir(root);
 }
 
 export function getLegacyWikiDir(root: string): string {
-  return omxLegacyWikiDir(root);
+  const projectRoot = resolveWikiProjectRoot(root);
+  const legacyDir = omxLegacyWikiDir(projectRoot);
+  assertProjectContainedPath(projectRoot, legacyDir);
+  return legacyDir;
 }
 
 export function isLegacyWikiFallbackActive(root: string): boolean {
-  return !existsSync(getWikiDir(root)) && existsSync(getLegacyWikiDir(root));
+  const config = loadWikiConfig(root);
+  return config.root === 'omx_wiki'
+    && !existsSync(getWikiDir(root))
+    && existsSync(getLegacyWikiDir(root));
 }
 
 
@@ -95,7 +107,18 @@ function getReadableWikiDir(root: string): string {
   return getWikiDir(root);
 }
 
+export function isWikiReadOnly(root: string): boolean {
+  return loadWikiConfig(root).writeMode === 'read-only';
+}
+
+function assertWikiWritable(root: string): void {
+  if (isWikiReadOnly(root)) {
+    throw new Error('Wiki is configured read-only');
+  }
+}
+
 export function ensureWikiDir(root: string): string {
+  assertWikiWritable(root);
   const wikiDir = getWikiDir(root);
   mkdirSync(wikiDir, { recursive: true });
   return wikiDir;
@@ -103,7 +126,9 @@ export function ensureWikiDir(root: string): string {
 
 export function withWikiLock<T>(root: string, fn: () => T): T {
   const wikiDir = ensureWikiDir(root);
-  return withFileLockSync(lockPathFor(join(wikiDir, '.wiki-lock')), fn, {
+  const lockPath = lockPathFor(join(wikiDir, '.wiki-lock'));
+  assertProjectContainedPath(root, lockPath);
+  return withFileLockSync(lockPath, fn, {
     timeoutMs: 5_000,
     retryDelayMs: 50,
   });
@@ -206,14 +231,32 @@ export function serializePage(page: WikiPage): string {
   return `---\n${yaml}\n---\n${page.content}`;
 }
 
-function safeWikiPath(wikiDir: string, filename: string): string | null {
-  if (filename.includes('/') || filename.includes('\\') || filename.includes('..')) {
+function safeWikiPath(root: string, wikiDir: string, filename: string): string | null {
+  const recursive = loadWikiConfig(root).recursive;
+  if (
+    filename.includes('\0')
+    || isAbsolute(filename)
+    || filename.includes('\\')
+    || (!recursive && filename.includes('/'))
+  ) {
     return null;
   }
-  const filePath = join(wikiDir, filename);
+  const normalizedFilename = filename.replace(/\/+/g, '/');
+  const filePath = join(wikiDir, normalizedFilename);
   const resolved = resolve(filePath);
   const resolvedWikiDir = resolve(wikiDir);
-  if (resolved !== resolvedWikiDir && !resolved.startsWith(`${resolvedWikiDir}${sep}`)) {
+  const rel = relative(resolvedWikiDir, resolved);
+  if (
+    rel === ''
+    || rel.startsWith('..')
+    || isAbsolute(rel)
+    || (resolved !== resolvedWikiDir && !resolved.startsWith(`${resolvedWikiDir}${sep}`))
+  ) {
+    return null;
+  }
+  try {
+    assertProjectContainedPath(root, filePath);
+  } catch {
     return null;
   }
   return filePath;
@@ -222,7 +265,7 @@ function safeWikiPath(wikiDir: string, filename: string): string | null {
 
 export function readCanonicalPage(root: string, filename: string): WikiPage | null {
   const wikiDir = getWikiDir(root);
-  const filePath = safeWikiPath(wikiDir, filename);
+  const filePath = safeWikiPath(root, wikiDir, filename);
   if (!filePath || !existsSync(filePath)) return null;
 
   try {
@@ -240,7 +283,7 @@ export function readCanonicalPage(root: string, filename: string): WikiPage | nu
 
 export function readPage(root: string, filename: string): WikiPage | null {
   const wikiDir = getReadableWikiDir(root);
-  const filePath = safeWikiPath(wikiDir, filename);
+  const filePath = safeWikiPath(root, wikiDir, filename);
   if (!filePath || !existsSync(filePath)) return null;
 
   try {
@@ -259,9 +302,7 @@ export function readPage(root: string, filename: string): WikiPage | null {
 export function listPages(root: string): string[] {
   const wikiDir = getReadableWikiDir(root);
   if (!existsSync(wikiDir)) return [];
-  return readdirSync(wikiDir)
-    .filter((entry) => entry.endsWith('.md') && !RESERVED_FILES.has(entry))
-    .sort();
+  return listMarkdownPages(wikiDir, loadWikiConfig(root).recursive);
 }
 
 export function readAllPages(root: string): WikiPage[] {
@@ -273,9 +314,30 @@ export function readAllPages(root: string): WikiPage[] {
 function listCanonicalPages(root: string): string[] {
   const wikiDir = getWikiDir(root);
   if (!existsSync(wikiDir)) return [];
-  return readdirSync(wikiDir)
-    .filter((entry) => entry.endsWith('.md') && !RESERVED_FILES.has(entry))
-    .sort();
+  return listMarkdownPages(wikiDir, loadWikiConfig(root).recursive);
+}
+
+function listMarkdownPages(wikiDir: string, recursive: boolean): string[] {
+  const pages: string[] = [];
+
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const absolutePath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (recursive) walk(absolutePath);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+
+      const relativePath = relative(wikiDir, absolutePath).split(sep).join('/');
+      if (!relativePath.includes('/') && RESERVED_FILES.has(relativePath)) continue;
+      pages.push(relativePath);
+    }
+  };
+
+  walk(wikiDir);
+  return pages.sort();
 }
 
 function readAllCanonicalPages(root: string): WikiPage[] {
@@ -285,37 +347,44 @@ function readAllCanonicalPages(root: string): WikiPage[] {
 }
 
 export function readIndex(root: string): string | null {
-  const indexPath = join(getReadableWikiDir(root), INDEX_FILE);
+  const wikiDir = getReadableWikiDir(root);
+  const indexPath = safeWikiPath(root, wikiDir, INDEX_FILE);
+  if (!indexPath) return null;
   return existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
 }
 
 export function readLog(root: string): string | null {
-  const logPath = join(getReadableWikiDir(root), LOG_FILE);
+  const wikiDir = getReadableWikiDir(root);
+  const logPath = safeWikiPath(root, wikiDir, LOG_FILE);
+  if (!logPath) return null;
   return existsSync(logPath) ? readFileSync(logPath, 'utf8') : null;
 }
 
 export function writePageUnsafe(root: string, page: WikiPage, options: { allowReserved?: boolean } = {}): void {
+  assertWikiWritable(root);
   if (!options.allowReserved && RESERVED_FILES.has(page.filename)) {
     throw new Error(`Cannot write to reserved wiki file: ${page.filename}`);
   }
   const wikiDir = ensureWikiDir(root);
-  const filePath = safeWikiPath(wikiDir, page.filename);
+  const filePath = safeWikiPath(root, wikiDir, page.filename);
   if (!filePath) throw new Error(`Invalid wiki page filename: ${page.filename}`);
   atomicWriteFileSync(filePath, serializePage(page));
 }
 
 export function deletePageUnsafe(root: string, filename: string): boolean {
+  assertWikiWritable(root);
   if (RESERVED_FILES.has(filename)) {
     return false;
   }
   const wikiDir = getWikiDir(root);
-  const filePath = safeWikiPath(wikiDir, filename);
+  const filePath = safeWikiPath(root, wikiDir, filename);
   if (!filePath || !existsSync(filePath)) return false;
   unlinkSync(filePath);
   return true;
 }
 
 export function updateIndexUnsafe(root: string): void {
+  assertWikiWritable(root);
   const pages = readAllCanonicalPages(root);
   const byCategory = new Map<string, WikiPage[]>();
 
@@ -343,12 +412,17 @@ export function updateIndexUnsafe(root: string): void {
     lines.push('');
   }
 
-  atomicWriteFileSync(join(ensureWikiDir(root), INDEX_FILE), lines.join('\n'));
+  const wikiDir = ensureWikiDir(root);
+  const indexPath = safeWikiPath(root, wikiDir, INDEX_FILE);
+  if (!indexPath) throw new Error('Wiki index path is unsafe');
+  atomicWriteFileSync(indexPath, lines.join('\n'));
 }
 
 export function appendLogUnsafe(root: string, entry: WikiLogEntry): void {
+  assertWikiWritable(root);
   const wikiDir = ensureWikiDir(root);
-  const logPath = join(wikiDir, LOG_FILE);
+  const logPath = safeWikiPath(root, wikiDir, LOG_FILE);
+  if (!logPath) throw new Error('Wiki log path is unsafe');
   const existing = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '# Wiki Log\n\n';
   const logLine = `## [${entry.timestamp}] ${entry.operation}\n`
     + `- **Pages:** ${entry.pagesAffected.join(', ') || 'none'}\n`

@@ -18,6 +18,7 @@ export type {
   WikiLintReport,
   WikiCategory,
   WikiConfig,
+  WikiWriteMode,
 } from './types.js';
 
 export { WIKI_SCHEMA_VERSION, DEFAULT_WIKI_CONFIG } from './types.js';
@@ -28,6 +29,7 @@ export {
   getLegacyWikiDir,
   hasReadableWiki,
   isLegacyWikiFallbackActive,
+  isWikiReadOnly,
   readCanonicalPage,
   ensureWikiDir,
   withWikiLock,
@@ -49,6 +51,13 @@ export {
   appendLogUnsafe,
   normalizeWikiPageName,
 } from './storage.js';
+
+export {
+  loadWikiConfig,
+  resolveConfiguredWikiDir,
+  resolveWikiProjectRoot,
+  wikiRootDisplayPath,
+} from './config.js';
 
 // Operations
 export { ingestKnowledge } from './ingest.js';
